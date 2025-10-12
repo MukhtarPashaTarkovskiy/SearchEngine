@@ -5,7 +5,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import searchengine.dto.search.SearchResultDto;
 import searchengine.services.SearchService;
-
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +14,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class SearchController {
 
+
     private final SearchService searchService;
 
     @GetMapping("/search")
@@ -23,29 +23,18 @@ public class SearchController {
             @RequestParam(required = false) String site,
             @RequestParam(defaultValue = "0") int offset,
             @RequestParam(defaultValue = "20") int limit
-    ) {
-        try {
-            List<SearchResultDto> results = searchService.search(query, site, offset, limit);
+    ) throws Exception {
 
-            Map<String, Object> response = new HashMap<>();
-            response.put("result", true);
-            response.put("count", results.size());
-            response.put("data", results);
+        List<SearchResultDto> results = searchService.search(query, site, offset, limit);
 
-            return ResponseEntity.ok(response);
+        Map<String, Object> response = new HashMap<>();
+        response.put("result", true);
+        response.put("count", results.size());
+        response.put("data", results);
 
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "result", false,
-                    "error", e.getMessage()
-            ));
-        } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of(
-                    "result", false,
-                    "error", "Ошибка сервера: " + e.getMessage()
-            ));
-        }
+        return ResponseEntity.ok(response);
     }
+
 }
 
 

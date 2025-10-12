@@ -10,9 +10,9 @@ import searchengine.dto.search.SearchResultDto;
 import searchengine.model.*;
 import searchengine.repositories.IndexRepository;
 import searchengine.repositories.LemmaRepository;
+import searchengine.repositories.PageRepository;
 import searchengine.repositories.SiteRepository;
 import searchengine.utils.LemmaFinder;
-
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -23,6 +23,7 @@ public class SearchService {
     private final LemmaRepository lemmaRepository;
     private final IndexRepository indexRepository;
     private final SiteRepository siteRepository;
+    private final PageRepository pageRepository; // <— ДОБАВИЛИ
 
     @Value("${search.too-frequent-percent:0.8}")
     private double TOO_FREQUENT_PERCENT;
@@ -46,52 +47,49 @@ public class SearchService {
         List<SearchResultDto> allResults = new ArrayList<>();
 
         for (SiteEntity site : sites) {
-            if (site.getPages().isEmpty() || site.getLemmas().isEmpty()) {
-                throw new IllegalArgumentException("Для сайта " + site.getUrl() + " ещё не построен индекс");
+
+            long pagesCount = pageRepository.countBySite(site);
+            long lemmasCount = lemmaRepository.countBySite(site);
+            if (pagesCount == 0 || lemmasCount == 0) {
+                continue;
             }
 
-            int pagesCount = site.getPages().size();
-            int threshold = (int) (pagesCount * TOO_FREQUENT_PERCENT);
-
-            List<LemmaEntity> lemmas = lemmaRepository.findBySite(site).stream()
-                    .filter(l -> queryLemmas.containsKey(l.getLemma()))
-                    .filter(l -> l.getFrequency() < threshold)
-                    .sorted(Comparator.comparingInt(LemmaEntity::getFrequency))
-                    .collect(Collectors.toList());
-
-            if (lemmas.isEmpty()) continue;
+            Integer threshold = null;
+            if (pagesCount >= 50) {
+                threshold = Math.max(1, (int) Math.ceil(pagesCount * TOO_FREQUENT_PERCENT));
+            }
 
 
-            Set<PageEntity> pages = new HashSet<>(
-                    indexRepository.findByLemma(lemmas.get(0)).stream()
-                            .map(IndexEntity::getPage).toList()
+            List<LemmaEntity> lemmas = lemmaRepository.findForSearch(
+                    site,
+                    queryLemmas.keySet(),
+                    threshold
             );
 
-            for (int i = 1; i < lemmas.size(); i++) {
-                Set<PageEntity> nextPages = indexRepository.findByLemma(lemmas.get(i)).stream()
-                        .map(IndexEntity::getPage).collect(Collectors.toSet());
-                pages.retainAll(nextPages);
-                if (pages.isEmpty()) break;
+            if (lemmas.isEmpty()) {
+                continue;
             }
 
+            lemmas.sort(Comparator.comparingInt(LemmaEntity::getFrequency));
+
+            Set<PageEntity> pages = indexRepository.findPagesHavingAllLemmas(lemmas, lemmas.size());
             if (pages.isEmpty()) continue;
 
-
-            Map<PageEntity, Double> absRel = new HashMap<>();
-            for (PageEntity page : pages) {
-                double rankSum = 0;
-                for (LemmaEntity lemma : lemmas) {
-                    rankSum += indexRepository.findByPageAndLemma(page, lemma)
-                            .map(IndexEntity::getRank).orElse(0f);
-                }
-                absRel.put(page, rankSum);
+            Map<Integer, Double> pageToRank = new HashMap<>();
+            for (Object[] row : indexRepository.sumRanksByPage(pages, lemmas)) {
+                Integer pageId = (Integer) row[0];
+                Double sumRank = ((Number) row[1]).doubleValue();
+                pageToRank.put(pageId, sumRank);
             }
+            if (pageToRank.isEmpty()) continue;
 
-            double maxAbs = absRel.values().stream().max(Double::compare).orElse(1.0);
+            double maxAbs = pageToRank.values().stream().max(Double::compare).orElse(1.0);
 
+            for (PageEntity page : pages) {
+                Double abs = pageToRank.get(page.getId());
+                if (abs == null) continue;
 
-            for (PageEntity page : absRel.keySet()) {
-                double relevance = absRel.get(page) / maxAbs;
+                double relevance = abs / maxAbs;
                 Document doc = Jsoup.parse(page.getContent());
                 String title = doc.title();
                 String snippet = makeSnippet(doc.text(), queryLemmas.keySet());
@@ -111,7 +109,7 @@ public class SearchService {
                 .sorted(Comparator.comparingDouble(SearchResultDto::getRelevance).reversed())
                 .skip(offset)
                 .limit(limit)
-                .toList();
+                .collect(Collectors.toList());
     }
 
     private String makeSnippet(String text, Set<String> lemmas) {

@@ -1,5 +1,4 @@
 package searchengine.dto.search;
-import lombok.*;
 
 
 import lombok.AllArgsConstructor;

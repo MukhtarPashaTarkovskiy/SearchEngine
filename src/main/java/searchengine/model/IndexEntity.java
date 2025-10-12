@@ -6,9 +6,12 @@ import lombok.Setter;
 
 
 import javax.persistence.*;
+
 @Entity
 @Table(name = "idx")
-@Getter @Setter @NoArgsConstructor
+@Getter
+@Setter
+@NoArgsConstructor
 public class IndexEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
